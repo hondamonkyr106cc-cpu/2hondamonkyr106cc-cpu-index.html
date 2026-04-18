@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>日本株AIスコア</title>
+
+<style>
+body { font-family:sans-serif; background:#111; color:#fff; padding:10px; }
+button { width:100%; padding:12px; margin-top:10px; }
+.card { background:#222; padding:10px; margin:10px 0; border-radius:8px; }
+.good { color:#00e676; }
+.bad { color:#ff5252; }
+</style>
+</head>
+
+<body>
+
+<h2>📊 日本株AIスコア（学習型）</h2>
+
+<button onclick="run()">銘柄分析</button>
+
+<div id="out"></div>
+
+<script>
+
+// =========================
+// 学習重み（自動変化）
+// =========================
+let w = {
+    volume: 20,
+    trend: 15,
+    range: 10,
+    crash: -25
+};
+
+// =========================
+// 保存・読み込み
+// =========================
+function loadW(){
+    let s = localStorage.getItem("w");
+    if(s) w = JSON.parse(s);
+}
+
+function saveW(){
+    localStorage.setItem("w", JSON.stringify(w));
+}
+
+// =========================
+// 日本株データ取得（Stooq）
+// =========================
+async function fetchJP(symbol){
+
+    // 日本株は .jp 形式（例：7203.jp）
+    let url = `https://stooq.com/q/l/?s=${symbol.toLowerCase()}.jp&f=sd2t2ohlcv&h&e=csv`;
+
+    let res = await fetch(url);
+    let text = await res.text();
+
+    let rows = text.split("\n")[1]?.split(",");
+
+    if(!rows || rows.length < 6) return null;
+
+    return {
+        symbol,
+        price: parseFloat(rows[6]),
+        high: parseFloat(rows[4]),
+        low: parseFloat(rows[5]),
+        volume: parseFloat(rows[7])
+    };
+}
+
+// =========================
+// スコア計算（寄り30分想定）
+// =========================
+function score(d){
+
+    let s = 0;
+
+    let avgVol = 1000000; // 仮基準
+
+    // 出来高
+    if(d.volume > avgVol * 1.5) s += w.volume;
+
+    // トレンド
+    let mid = (d.high + d.low)/2;
+    if(d.price > mid) s += w.trend;
+    else s -= w.trend;
+
+    // ボラ
+    let range = (d.high - d.low) / d.price;
+    if(range > 0.03) s += w.range;
+
+    // 崩れ（高値圏から下落）
+    if(d.price < d.high * 0.98) s -= 10;
+
+    return s;
+}
+
+// =========================
+// 学習（勝率フィードバック）
+// =========================
+function learn(win){
+
+    if(win){
+        w.volume += 0.3;
+        w.trend += 0.3;
+    } else {
+        w.volume -= 0.3;
+        w.range -= 0.3;
+    }
+
+    saveW();
+}
+
+// =========================
+// メイン
+// =========================
+async function run(){
+
+    loadW();
+
+    let symbols = ["7203","6758","9984","8306","9432"];
+
+    let out = "";
+
+    for(let s of symbols){
+
+        let d = await fetchJP(s);
+        if(!d) continue;
+
+        let sc = score(d);
+
+        let sig =
+            sc >= 30 ? "🟢買い優勢" :
+            sc <= -30 ? "🔴売り優勢" :
+            "🟡様子見";
+
+        out += `
+        <div class="card">
+        <h3>${s}</h3>
+        <p>価格: ${d.price}</p>
+        <p>スコア: ${sc}</p>
+        <p>${sig}</p>
+        </div>
+        `;
+    }
+
+    document.getElementById("out").innerHTML = out;
+}
+
+</script>
+
+</body>
+</html>
